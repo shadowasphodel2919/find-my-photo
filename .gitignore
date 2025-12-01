@@ -1,0 +1,7 @@
+/client_desktop.json
+/meta.jsonl
+/service_account.json
+/processed_ids.txt
+/desktop.ini
+/faiss.index
+/__pycache__/*

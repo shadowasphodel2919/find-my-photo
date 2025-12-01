@@ -1,0 +1,13 @@
+version: "3.9"
+
+services:
+  findmyphoto:
+    build: .
+    container_name: findmyphoto-api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data       # FAISS index
+      - ./samples:/app/samples # <--- MOUNT SAMPLES
+      - .:/app                 # live reload (remove in prod)
+    restart: unless-stopped

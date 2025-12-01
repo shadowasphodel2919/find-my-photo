@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <title>FindMyPhoto</title>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <style>
+      .result-thumb {
+        width: 90px;
+        height: 90px;
+        object-fit: cover;
+        border-radius: 0.5rem;
+        border: 1px solid #ddd;
+      }
+    </style>
+</head>
+
+<body class="bg-gray-100 min-h-screen flex items-center justify-center">
+
+<div class="w-full max-w-3xl bg-white shadow-xl p-8 rounded-2xl">
+
+    <!-- Header -->
+    <h1 class="text-3xl font-bold text-center mb-8 text-indigo-600">
+        FindMyPhoto – Search by Face
+    </h1>
+
+    <!-- INDEX SECTION (unchanged) -->
+    <div class="mb-10">
+        <h2 class="text-lg font-semibold mb-2">Index Google Drive Folder</h2>
+        <form id="indexForm" class="flex gap-3">
+            <input
+                type="text"
+                id="folder_id"
+                name="folder_id"
+                placeholder="Enter Google Drive Folder ID"
+                class="flex-1 p-3 border rounded-lg"
+                required>
+            <button
+                class="bg-indigo-600 text-white px-5 py-3 rounded-lg hover:bg-indigo-700">
+                Index
+            </button>
+        </form>
+        <p id="indexMsg" class="mt-2 text-sm text-gray-600"></p>
+    </div>
+
+    <hr class="my-8">
+
+    <!-- SEARCH SECTION -->
+    <section class="p-4 bg-gray-50 rounded-xl border">
+        <h2 class="text-lg font-semibold mb-4">Upload an Image to Search</h2>
+
+        <form id="searchForm" class="space-y-4">
+            <div>
+                <label class="block text-sm mb-1">Choose image</label>
+                <input id="fileInput" name="file" type="file"
+                       accept="image/*"
+                       class="w-full p-2 border rounded-lg bg-white" required>
+            </div>
+
+            <div>
+                <label class="block text-sm mb-1">Top K</label>
+                <input id="topK" name="top_k"
+                       type="number" value="5" min="1" max="50"
+                       class="w-24 p-2 border rounded-lg bg-white">
+            </div>
+
+            <div class="flex gap-3">
+                <button id="searchBtn"
+                        class="bg-green-600 text-white px-5 py-2 rounded-lg hover:bg-green-700">
+                    Search
+                </button>
+
+                <button id="clearBtn" type="button"
+                        class="px-5 py-2 rounded-lg border bg-white hover:bg-gray-100">
+                    Clear
+                </button>
+            </div>
+
+            <p id="status" class="text-sm text-gray-600 mt-2"></p>
+        </form>
+
+        <!-- Preview -->
+        <div id="previewArea" class="hidden mt-4">
+            <p class="text-sm text-gray-500 mb-1">Preview</p>
+            <img id="previewImg" class="w-40 rounded-lg shadow">
+        </div>
+    </section>
+
+    <!-- RESULTS -->
+    <section id="results" class="mt-10 hidden">
+        <h2 class="text-xl font-semibold mb-4 text-indigo-600">Results</h2>
+
+        <div id="resultsList" class="space-y-4"></div>
+
+        <pre id="rawJson"
+             class="mt-6 p-4 bg-gray-100 rounded-lg text-xs text-gray-800 border"></pre>
+    </section>
+</div>
+
+
+<script>
+document.getElementById("indexForm").addEventListener("submit", async function(e) {
+    e.preventDefault();
+    const folderId = document.getElementById("folder_id").value;
+
+    const res = await fetch("/index_folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folderId })
+    });
+
+    const data = await res.json();
+    document.getElementById("indexMsg").textContent =
+        data.detail ? "Error: " + data.detail
+                    : "Indexing started for folder: " + folderId;
+});
+
+
+// SEARCH LOGIC
+const searchForm = document.getElementById('searchForm');
+const fileInput = document.getElementById('fileInput');
+const previewArea = document.getElementById('previewArea');
+const previewImg = document.getElementById('previewImg');
+const status = document.getElementById('status');
+const results = document.getElementById('results');
+const resultsList = document.getElementById('resultsList');
+const rawJson = document.getElementById('rawJson');
+const topKInput = document.getElementById('topK');
+const searchBtn = document.getElementById('searchBtn');
+const clearBtn = document.getElementById('clearBtn');
+
+fileInput.addEventListener('change', () => {
+    const f = fileInput.files[0];
+    if (!f) return (previewArea.classList.add('hidden'));
+    previewImg.src = URL.createObjectURL(f);
+    previewArea.classList.remove('hidden');
+});
+
+clearBtn.addEventListener('click', () => {
+    fileInput.value = "";
+    previewImg.src = "";
+    previewArea.classList.add('hidden');
+    results.classList.add('hidden');
+    resultsList.innerHTML = "";
+    rawJson.textContent = "";
+    status.textContent = "";
+});
+
+searchForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+
+    const file = fileInput.files[0];
+    if (!file) {
+        status.textContent = "Please choose a file first.";
+        return;
+    }
+
+    const top_k = parseInt(topKInput.value) || 5;
+
+    const form = new FormData();
+    form.append('file', file);
+
+    status.textContent = "Uploading & computing embedding...";
+    searchBtn.disabled = true;
+
+    try {
+        const params = new URLSearchParams({ top_k });
+        const resp = await fetch('/search?' + params.toString(), {
+            method: 'POST',
+            body: form
+        });
+
+        if (!resp.ok) {
+            status.textContent = "Error: " + resp.status;
+            searchBtn.disabled = false;
+            return;
+        }
+
+        const data = await resp.json();
+        resultsList.innerHTML = "";
+        rawJson.textContent = JSON.stringify(data, null, 2);
+
+        if (data.matches?.length) {
+            data.matches.forEach((m, i) => {
+                console.log(m);
+                
+                const name = m.metadata?.name || m.metadata?.path || (`match-${i}`);
+                const fileId = m.metadata?.drive_id;
+                const localPath = m.metadata?.path;
+
+                // thumbnail source
+                let thumbUrl = "/static/placeholder.png";
+
+                if (fileId) {
+                    thumbUrl = m.metadata?.thumbnailLink;
+                }
+
+                const item = document.createElement("div");
+                item.className = "flex items-center gap-4 p-4 bg-gray-50 rounded-xl border";
+
+                item.innerHTML = `
+                    <img src="${thumbUrl}" class="result-thumb" />
+
+                    <div class="flex-1">
+                        <div class="font-semibold">${escapeHtml(name)}</div>
+                        <div class="text-sm text-gray-600">Similarity: <b>${m.similarity.toFixed(4)}</b></div>
+                    </div>
+
+                    ${fileId ? `
+                        <a href="/download/${fileId}"
+                           class="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm hover:bg-indigo-700"
+                           download>
+                           Download
+                        </a>
+                    ` : `
+                        <button disabled class="px-4 py-2 bg-gray-300 text-gray-600 rounded-lg text-sm cursor-not-allowed">
+                            No Download
+                        </button>
+                    `}
+                `;
+
+                resultsList.appendChild(item);
+            });
+
+            results.classList.remove("hidden");
+            status.textContent = `Found ${data.matches.length} matches`;
+        } else {
+            status.textContent = "No matches found";
+            results.classList.add('hidden');
+        }
+
+    } catch (err) {
+        status.textContent = "Unexpected error: " + err;
+    }
+
+    searchBtn.disabled = false;
+});
+
+
+function escapeHtml(unsafe) {
+    return unsafe.replaceAll('&','&amp;')
+                 .replaceAll('<','&lt;')
+                 .replaceAll('>','&gt;')
+                 .replaceAll('"','&quot;')
+                 .replaceAll("'",'&#039;');
+}
+</script>
+
+</body>
+</html>
